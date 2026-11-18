@@ -89,10 +89,6 @@ pub fn get_current_game(log: &dyn Logger) -> Result<Option<Game>> {
         return Err(e);
     };
 
-    if !pgn.out_of_book() {
-        return Ok(None);
-    }
-
     Ok(Some(pgn))
 }
 

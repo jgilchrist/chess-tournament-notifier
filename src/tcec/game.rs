@@ -1,9 +1,8 @@
 use super::tcec::EngineName;
+use crate::pgn::{parse_pgn, Pgn};
 use crate::pgn::{parse_pgn, Pgn, PgnMove};
 use anyhow::Result;
 use std::hash::{Hash, Hasher};
-
-const BOOK_MOVE_COMMENT_PREFIX: &str = "book,";
 
 #[derive(Debug, Clone)]
 pub struct Game(Pgn);
@@ -25,19 +24,8 @@ impl Game {
         self.0.expect_header("Event")
     }
 
-    // There's a strange issue where moves later in the game can be reported as 'book' moves.
-    // It seems to happen for tablebase moves or other moves with no UCI info.
-    // To ensure we get only the opening, stop once we hit the first non-book move.
-    fn opening(&self) -> impl Iterator<Item = &PgnMove> {
-        self.0
-            .moves()
-            .iter()
-            .take_while(|mv| is_book_move(mv.comment()))
-    }
-
-    /// The game is 'out of book' if any of the moves that were played are not book moves
-    pub fn out_of_book(&self) -> bool {
-        self.0.moves().iter().any(|mv| !is_book_move(mv.comment()))
+    pub fn round(&self) -> String {
+        self.0.expect_header("Round")
     }
 
     pub fn plies(&self) -> usize {
@@ -63,19 +51,13 @@ impl Game {
     }
 }
 
-// The hash of a TCEC game is the hash of the players, the date, and the book.
-// That is to say, we consider games equivalent if they are played by the same players
-// on the same day, with the same opening book.
-// FIXME: This doesn't account for replays.
 impl Hash for Game {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.white_player().hash(state);
         self.black_player().hash(state);
         self.date().hash(state);
-
-        for mv in self.opening() {
-            mv.notation().hash(state);
-        }
+        self.event().hash(state);
+        self.round().hash(state);
     }
 }
 
@@ -90,10 +72,6 @@ impl PartialEq for Game {
 }
 
 impl Eq for Game {}
-
-fn is_book_move(comment: &str) -> bool {
-    comment.starts_with(BOOK_MOVE_COMMENT_PREFIX)
-}
 
 pub fn get_pgn_info(pgn: &str) -> Result<Game> {
     Ok(Game(parse_pgn(pgn)?))
@@ -159,6 +137,6 @@ Qe7 {d=35, sd=55, pd=Qxd6, mt=41546, tl=712742, s=232587351, n=9656562004, pv=Qe
         assert!(pgn_info.black_player().matches("Minic"));
         assert_eq!(pgn_info.date(), "2025.12.02");
         assert_eq!(pgn_info.event(), "TCEC Season 29 - Category 1 Playoff");
-        assert!(pgn_info.out_of_book())
+        assert_eq!(pgn_info.round(), "2.1");
     }
 }
