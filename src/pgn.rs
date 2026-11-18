@@ -1,92 +1,46 @@
-use super::tcec::EngineName;
 use anyhow::{bail, Result};
 use pgn_reader::{BufferedReader, RawComment, RawHeader, SanPlus, Skip, Visitor};
-use std::hash::{Hash, Hasher};
-
-const EVENT_KEY: &str = "Event";
-const WHITE_HEADER_KEY: &str = "White";
-const BLACK_HEADER_KEY: &str = "Black";
-const DATE_HEADER_KEY: &str = "Date";
-const BOOK_MOVE_COMMENT_PREFIX: &str = "book,";
+use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
 pub struct PgnMove {
     notation: String,
-    in_book: bool,
+    comment: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct Pgn {
-    pub white_player: EngineName,
-    pub black_player: EngineName,
-    pub date: String,
-    pub event: String,
-
-    pub moves: Vec<PgnMove>,
+    headers: HashMap<String, String>,
+    moves: Vec<PgnMove>,
 }
 
 impl Pgn {
-    // There's a strange issue where moves later in the game can be reported as 'book' moves.
-    // It seems to happen for tablebase moves or other moves with no UCI info.
-    // To ensure we get only the opening, stop once we hit the first non-book move.
-    fn opening(&self) -> impl Iterator<Item = &PgnMove> {
-        self.moves.iter().take_while(|mv| mv.in_book)
+    pub fn header(&self, name: &str) -> Option<String> {
+        self.headers.get(name).cloned()
     }
 
-    /// The game is 'out of book' if any of the moves that were played are not book moves
-    pub fn out_of_book(&self) -> bool {
-        self.moves.iter().any(|mv| !mv.in_book)
+    pub fn expect_header(&self, name: &str) -> String {
+        self.header(name)
+            .unwrap_or_else(|| panic!("PGN should have a {name} header"))
     }
 
-    pub fn has_player(&self, player: &str) -> bool {
-        self.white_player_is(player) || self.black_player_is(player)
-    }
-
-    fn white_player_is(&self, player: &str) -> bool {
-        self.white_player.matches(player)
-    }
-
-    fn black_player_is(&self, player: &str) -> bool {
-        self.black_player.matches(player)
-    }
-
-    pub fn as_hash(&self) -> u64 {
-        let mut hasher = std::hash::DefaultHasher::new();
-        self.hash(&mut hasher);
-        hasher.finish()
+    pub fn moves(&self) -> &[PgnMove] {
+        &self.moves
     }
 }
 
-// The hash of a TCEC PGN is the hash of the players, the date, and the book.
-// That is to say, we consider games equivalent if they are played by the same players
-// on the same day, with the same opening book.
-// FIXME: This doesn't account for replays.
-impl Hash for Pgn {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.white_player.hash(state);
-        self.black_player.hash(state);
-        self.date.hash(state);
+impl PgnMove {
+    pub fn notation(&self) -> &str {
+        &self.notation
+    }
 
-        for mv in self.opening() {
-            mv.notation.hash(state);
-        }
+    pub fn comment(&self) -> &str {
+        &self.comment
     }
 }
-
-impl PartialEq<Self> for Pgn {
-    fn eq(&self, other: &Self) -> bool {
-        self.as_hash() == other.as_hash()
-    }
-}
-
-impl Eq for Pgn {}
 
 struct PgnInfoBuilder {
-    pub white_player: Option<String>,
-    pub black_player: Option<String>,
-    pub date: Option<String>,
-    pub event: Option<String>,
-
+    pub headers: HashMap<String, String>,
     pub moves: Vec<PgnMove>,
 
     pub last_san: Option<String>,
@@ -96,11 +50,8 @@ struct PgnInfoBuilder {
 impl PgnInfoBuilder {
     pub fn new() -> PgnInfoBuilder {
         Self {
-            white_player: None,
-            black_player: None,
-            date: None,
-            event: None,
-            moves: vec![],
+            headers: HashMap::new(),
+            moves: Vec::new(),
 
             last_san: None,
             last_comment: None,
@@ -110,11 +61,9 @@ impl PgnInfoBuilder {
 
 impl PgnInfoBuilder {
     pub fn add_move(&mut self, san: &str, comment: &str) {
-        let is_book_move = comment.starts_with(BOOK_MOVE_COMMENT_PREFIX);
-
         self.moves.push(PgnMove {
             notation: san.to_owned(),
-            in_book: is_book_move,
+            comment: comment.to_owned(),
         });
     }
 }
@@ -123,32 +72,15 @@ impl Visitor for PgnInfoBuilder {
     type Result = Pgn;
 
     fn header(&mut self, key: &[u8], value: RawHeader<'_>) {
-        let key = String::from_utf8_lossy(key);
-        let value = value.decode_utf8_lossy();
+        let key = String::from_utf8_lossy(key).into_owned();
+        let value = value.decode_utf8_lossy().into_owned();
 
-        if key == EVENT_KEY {
-            self.event = Some(value.to_string());
-        }
-
-        if key == WHITE_HEADER_KEY {
-            self.white_player = Some(value.to_string());
-        }
-
-        if key == BLACK_HEADER_KEY {
-            self.black_player = Some(value.to_string());
-        }
-
-        if key == DATE_HEADER_KEY {
-            self.date = Some(value.to_string());
-        }
+        self.headers.entry(key).or_insert_with(|| value.clone());
     }
 
     fn san(&mut self, san: SanPlus) {
         if let Some(last_san) = self.last_san.clone() {
-            self.add_move(
-                &last_san,
-                &self.last_comment.clone().unwrap_or(String::new()),
-            )
+            self.add_move(&last_san, &self.last_comment.clone().unwrap_or_default())
         }
 
         self.last_comment = None;
@@ -167,28 +99,17 @@ impl Visitor for PgnInfoBuilder {
     fn end_game(&mut self) -> Self::Result {
         // Handle the last move we saw
         if let Some(last_san) = self.last_san.clone() {
-            self.add_move(
-                &last_san,
-                &self.last_comment.clone().unwrap_or(String::new()),
-            )
+            self.add_move(&last_san, &self.last_comment.clone().unwrap_or_default())
         }
 
-        assert_ne!(self.white_player, None);
-        assert_ne!(self.black_player, None);
-        assert_ne!(self.date, None);
-        assert_ne!(self.event, None);
-
         Pgn {
-            white_player: EngineName::new(&self.white_player.clone().unwrap()),
-            black_player: EngineName::new(&self.black_player.clone().unwrap()),
-            date: self.date.clone().unwrap(),
-            event: self.event.clone().unwrap(),
+            headers: self.headers.clone(),
             moves: self.moves.clone(),
         }
     }
 }
 
-pub fn get_pgn_info(pgn: &str) -> Result<Pgn> {
+pub fn parse_pgn(pgn: &str) -> Result<Pgn> {
     let mut reader = BufferedReader::new_cursor(pgn);
 
     let pgn_info = reader.read_game(&mut PgnInfoBuilder::new())?;
@@ -254,44 +175,15 @@ Qe7 {d=35, sd=55, pd=Qxd6, mt=41546, tl=712742, s=232587351, n=9656562004, pv=Qe
 *
 "#;
 
-        let pgn_info = get_pgn_info(sample_pgn).unwrap();
+        let pgn_info = parse_pgn(sample_pgn).unwrap();
 
-        assert!(pgn_info.white_player.matches("c4ke"));
-        assert!(pgn_info.black_player.matches("Minic"));
-        assert_eq!(pgn_info.date, "2025.12.02");
-        assert_eq!(pgn_info.event, "TCEC Season 29 - Category 1 Playoff");
-        assert!(pgn_info.out_of_book())
-    }
-
-    #[test]
-    fn test_pgn_parsing_in_book_returns_true() {
-        let sample_pgn = r#"[Event "TCEC Season 29 - Category 1 Playoff"]
-[Site "https://tcec-chess.com"]
-[Date "2025.12.02"]
-[Round "2.1"]
-[White "c4ke 1.1"]
-[Black "Minic 3.44"]
-[Result "*"]
-[BlackElo "3436"]
-[ECO "B43"]
-[GameStartTime "2025-12-02T13:20:38.758 UTC"]
-[Opening "Sicilian"]
-[Termination "unterminated"]
-[TimeControl "1800+3"]
-[Variation "Kan, 5.Nc3"]
-[WhiteElo "3183"]
-
-{WhiteEngineOptions: Protocol=uci; Threads=256; Hash=262144;, BlackEngineOptions: Protocol=uci; Threads=512; Hash=256000; PawnHash=2048; NNUEFile=embedded; CommandLineOptions=-uci -syzygyPath /home/syzygy7;}
-1. e4 {book, mb=+0+0+0+0+0,} c5 {book, mb=+0+0+0+0+0,}
-2. Nf3 {book, mb=+0+0+0+0+0,} e6 {book, mb=+0+0+0+0+0,}
-3. d4 {book, mb=+0+0+0+0+0,} cxd4 {book, mb=-1+0+0+0+0,}
-4. Nxd4 {book, mb=+0+0+0+0+0,} a6 {book, mb=+0+0+0+0+0,}
-5. Nc3 {book, mb=+0+0+0+0+0,} Qc7 {book, mb=+0+0+0+0+0,}
-*
-"#;
-
-        let pgn_info = get_pgn_info(sample_pgn).unwrap();
-        assert!(!pgn_info.out_of_book())
+        assert_eq!(pgn_info.header("White"), Some("c4ke 1.1".to_owned()));
+        assert_eq!(pgn_info.header("Black"), Some("Minic 3.44".to_owned()));
+        assert_eq!(pgn_info.header("Date"), Some("2025.12.02".to_owned()));
+        assert_eq!(
+            pgn_info.header("Event"),
+            Some("TCEC Season 29 - Category 1 Playoff".to_owned())
+        );
     }
 
     #[test]
@@ -440,7 +332,7 @@ Re6 {d=36, sd=88, mt=12000, tl=209492, s=242013811, n=2893033104, pv=Re6 Qh8+ Kf
 
 "#;
 
-        let pgn_info = get_pgn_info(sample_pgn).unwrap();
-        assert!(pgn_info.out_of_book())
+        let pgn_info = parse_pgn(sample_pgn);
+        assert!(pgn_info.is_ok())
     }
 }

@@ -5,10 +5,10 @@ use anyhow::Result;
 use std::collections::HashSet;
 use std::time::Duration;
 
-mod ccrl_pgn;
 mod ccrllive;
 mod config;
 mod db;
+mod game;
 mod notify;
 
 const POLL_DELAY: Duration = Duration::from_secs(30);
@@ -60,9 +60,9 @@ pub fn run() -> Result<()> {
                 log.info(&format!(
                     "`{}` In progress: `{}` vs `{}` ({} plies)",
                     room.code(),
-                    game.white_player,
-                    game.black_player,
-                    game.moves.len()
+                    game.white_player(),
+                    game.black_player(),
+                    game.plies()
                 ))
             }
 
@@ -81,14 +81,14 @@ pub fn run() -> Result<()> {
             for (engine, user_configs) in &notify_config.engines {
                 let matching_users: Vec<String> = user_configs
                     .iter()
-                    .filter(|user_config| user_config.rules.notify_for_tournament(&game.site))
+                    .filter(|user_config| user_config.rules.notify_for_tournament(&game.site()))
                     .map(|user_config| user_config.user_id.clone())
                     .collect();
 
-                if game.white_player.matches_filter(engine) {
+                if game.white_player().matches_filter(engine) {
                     white_mentions.extend(matching_users.iter().cloned());
                 }
-                if game.black_player.matches_filter(engine) {
+                if game.black_player().matches_filter(engine) {
                     black_mentions.extend(matching_users);
                 }
             }
@@ -102,9 +102,9 @@ pub fn run() -> Result<()> {
                 let notify_result = notify::notify(
                     &config,
                     NotifyContent {
-                        white_player: game.white_player.clone(),
-                        black_player: game.black_player.clone(),
-                        tournament: game.site.clone(),
+                        white_player: game.white_player(),
+                        black_player: game.black_player(),
+                        tournament: game.site(),
                         room: room.clone(),
                         mentions,
                     },
@@ -122,9 +122,9 @@ pub fn run() -> Result<()> {
             log.info(&format!(
                 "`{}` - `{}`{} vs `{}`{}",
                 room.code(),
-                game.white_player,
+                game.white_player(),
                 notification_marker(white_notification_count),
-                game.black_player,
+                game.black_player(),
                 notification_marker(black_notification_count),
             ));
         }

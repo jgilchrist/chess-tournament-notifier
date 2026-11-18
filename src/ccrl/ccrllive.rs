@@ -1,5 +1,5 @@
-use super::ccrl_pgn;
-use super::ccrl_pgn::Pgn;
+use super::game;
+use super::game::Game;
 use crate::engine_filter::EngineFilter;
 use crate::log::Logger;
 use anyhow::Result;
@@ -145,7 +145,7 @@ fn get_active_broadcasts() -> Result<Vec<CcrlLiveRoom>> {
     Ok(rooms)
 }
 
-fn get_current_pgn(room: &CcrlLiveRoom) -> Result<Option<Pgn>> {
+fn get_current_pgn(room: &CcrlLiveRoom) -> Result<Option<Game>> {
     let client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
@@ -158,13 +158,13 @@ fn get_current_pgn(room: &CcrlLiveRoom) -> Result<Option<Pgn>> {
 
     let pgn_content = response.text()?;
 
-    let pgn_info = ccrl_pgn::get_pgn_info(&pgn_content)?;
+    let pgn_info = game::get_pgn_info(&pgn_content)?;
 
     Ok(Some(pgn_info))
 }
 
-pub fn get_current_games(log: &dyn Logger) -> Result<Vec<(CcrlLiveRoom, Pgn)>> {
-    let mut pgns: Vec<(CcrlLiveRoom, Pgn)> = vec![];
+pub fn get_current_games(log: &dyn Logger) -> Result<Vec<(CcrlLiveRoom, Game)>> {
+    let mut pgns: Vec<(CcrlLiveRoom, Game)> = vec![];
 
     let broadcasts = get_active_broadcasts()?;
 

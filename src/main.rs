@@ -4,6 +4,7 @@ mod db;
 mod discord;
 mod engine_filter;
 mod log;
+mod pgn;
 mod tcec;
 
 fn main() {

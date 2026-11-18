@@ -1,5 +1,5 @@
-use super::tcec_pgn;
-use super::tcec_pgn::Pgn;
+use super::game;
+use super::game::Game;
 use crate::engine_filter::EngineFilter;
 use crate::log::Logger;
 use anyhow::{bail, Result};
@@ -60,7 +60,7 @@ impl std::hash::Hash for EngineName {
     }
 }
 
-fn get_current_pgn() -> Result<Pgn> {
+fn get_current_pgn() -> Result<Game> {
     let client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
@@ -73,12 +73,12 @@ fn get_current_pgn() -> Result<Pgn> {
 
     let pgn_content = response.text()?;
 
-    let pgn_info = tcec_pgn::get_pgn_info(&pgn_content)?;
+    let pgn_info = game::get_pgn_info(&pgn_content)?;
 
     Ok(pgn_info)
 }
 
-pub fn get_current_game(log: &dyn Logger) -> Result<Option<Pgn>> {
+pub fn get_current_game(log: &dyn Logger) -> Result<Option<Game>> {
     let pgn_fetch_result = get_current_pgn();
 
     let Ok(pgn) = pgn_fetch_result else {

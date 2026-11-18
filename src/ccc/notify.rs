@@ -1,4 +1,4 @@
-use super::{ccc_pgn::Game, config::Config};
+use super::{config::Config, game::Game};
 use crate::discord;
 use anyhow::Result;
 use std::collections::HashSet;
@@ -23,7 +23,11 @@ pub fn notify(config: &Config, game: &Game, mentions: HashSet<String>) -> Result
         "ccc-notifier",
         &format!(
             "[`{}`](<{}>) `{}` vs. `{}`{}",
-            game.event, CCC_URL, game.white, game.black, mentions
+            game.event(),
+            CCC_URL,
+            game.white(),
+            game.black(),
+            mentions
         ),
     )
 }

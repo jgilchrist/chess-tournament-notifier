@@ -4,9 +4,9 @@ use anyhow::Result;
 use std::collections::HashSet;
 use std::time::Duration;
 
-mod ccc_pgn;
 mod config;
 mod db;
+mod game;
 mod notify;
 mod websocket;
 
@@ -47,14 +47,15 @@ pub fn run() -> Result<()> {
                     if first_run {
                         log.info(&format!(
                             "In progress: `{}` vs `{}`",
-                            game.white, game.black
+                            game.white(),
+                            game.black()
                         ));
                     }
                     if db.contains(&game).unwrap_or(false) {
                         continue;
                     }
 
-                    log.info(&format!("`{}` vs `{}`", game.white, game.black));
+                    log.info(&format!("`{}` vs `{}`", game.white(), game.black()));
                     let mut mentions = HashSet::new();
                     for (engine, users) in &notify_config.engines {
                         if game.has_player(engine) {

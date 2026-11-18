@@ -1,41 +1,47 @@
 use super::ccrllive::CcrlLivePlayer;
-use anyhow::{bail, Result};
-use pgn_reader::{BufferedReader, RawComment, RawHeader, SanPlus, Skip, Visitor};
+use crate::pgn::{parse_pgn, Pgn};
+use anyhow::Result;
 use std::hash::{Hash, Hasher};
 
-const SITE_KEY: &str = "Site";
-const WHITE_HEADER_KEY: &str = "White";
-const BLACK_HEADER_KEY: &str = "Black";
-const DATE_HEADER_KEY: &str = "Date";
 const BOOK_MOVE_COMMENT_VALUE: &str = "(Book)";
 
 #[derive(Debug, Clone)]
-pub struct PgnMove {
-    notation: String,
-    in_book: bool,
-}
+pub struct Game(Pgn);
 
-#[derive(Debug, Clone)]
-pub struct Pgn {
-    pub white_player: CcrlLivePlayer,
-    pub black_player: CcrlLivePlayer,
-    pub date: String,
-    pub site: String,
+impl Game {
+    pub fn white_player(&self) -> CcrlLivePlayer {
+        CcrlLivePlayer::new(&self.0.expect_header("White"))
+    }
 
-    pub moves: Vec<PgnMove>,
-}
+    pub fn black_player(&self) -> CcrlLivePlayer {
+        CcrlLivePlayer::new(&self.0.expect_header("Black"))
+    }
 
-impl Pgn {
+    pub fn date(&self) -> String {
+        self.0.expect_header("Date")
+    }
+
+    pub fn site(&self) -> String {
+        self.0.expect_header("Site")
+    }
+
     // There's a strange issue where moves later in the game can be reported as 'book' moves.
     // It seems to happen for tablebase moves or other moves with no UCI info.
     // To ensure we get only the opening, stop once we hit the first non-book move.
-    fn opening(&self) -> impl Iterator<Item = &PgnMove> {
-        self.moves.iter().take_while(|mv| mv.in_book)
+    fn opening(&self) -> impl Iterator<Item = &crate::pgn::PgnMove> {
+        self.0
+            .moves()
+            .iter()
+            .take_while(|mv| is_book_move(mv.comment()))
     }
 
     /// The game is 'out of book' if any of the moves that were played are not book moves
     pub fn out_of_book(&self) -> bool {
-        self.moves.iter().any(|mv| !mv.in_book)
+        self.0.moves().iter().any(|mv| !is_book_move(mv.comment()))
+    }
+
+    pub fn plies(&self) -> usize {
+        self.0.moves().len()
     }
 
     pub fn has_player(&self, player: &str) -> bool {
@@ -43,11 +49,11 @@ impl Pgn {
     }
 
     fn white_player_is(&self, player: &str) -> bool {
-        self.white_player.matches(player)
+        self.white_player().matches(player)
     }
 
     fn black_player_is(&self, player: &str) -> bool {
-        self.black_player.matches(player)
+        self.black_player().matches(player)
     }
 
     pub fn as_hash(&self) -> u64 {
@@ -57,131 +63,40 @@ impl Pgn {
     }
 }
 
-// The hash of a CCRL PGN is the hash of the players, the date, and the book.
+// The hash of a CCRL game is the hash of the players, the date, and the book.
 // That is to say, we consider games equivalent if they are played by the same players
 // on the same day, with the same opening book.
 // FIXME: This doesn't account for replays.
-impl Hash for Pgn {
+impl Hash for Game {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.white_player.hash(state);
-        self.black_player.hash(state);
-        self.date.hash(state);
+        self.white_player().hash(state);
+        self.black_player().hash(state);
+        self.date().hash(state);
 
         for mv in self.opening() {
-            mv.notation.hash(state);
+            mv.notation().hash(state);
         }
     }
 }
 
-impl PartialEq<Self> for Pgn {
+impl PartialEq<Self> for Game {
     fn eq(&self, other: &Self) -> bool {
-        self.as_hash() == other.as_hash()
+        let mut this_hash = std::collections::hash_map::DefaultHasher::new();
+        let mut other_hash = std::collections::hash_map::DefaultHasher::new();
+        self.hash(&mut this_hash);
+        other.hash(&mut other_hash);
+        this_hash.finish() == other_hash.finish()
     }
 }
 
-impl Eq for Pgn {}
+impl Eq for Game {}
 
-struct PgnInfoBuilder {
-    pub white_player: Option<String>,
-    pub black_player: Option<String>,
-    pub date: Option<String>,
-    pub site: Option<String>,
-
-    pub moves: Vec<PgnMove>,
-
-    pub last_san: Option<String>,
+fn is_book_move(comment: &str) -> bool {
+    comment == BOOK_MOVE_COMMENT_VALUE
 }
 
-impl PgnInfoBuilder {
-    pub fn new() -> PgnInfoBuilder {
-        Self {
-            white_player: None,
-            black_player: None,
-            date: None,
-            site: None,
-            moves: vec![],
-
-            last_san: None,
-        }
-    }
-}
-
-impl Visitor for PgnInfoBuilder {
-    type Result = Pgn;
-
-    fn header(&mut self, key: &[u8], value: RawHeader<'_>) {
-        let key = String::from_utf8_lossy(key);
-        let value = value.decode_utf8_lossy();
-
-        if key == SITE_KEY {
-            self.site = Some(value.to_string());
-        }
-
-        if key == WHITE_HEADER_KEY {
-            self.white_player = Some(value.to_string());
-        }
-
-        if key == BLACK_HEADER_KEY {
-            self.black_player = Some(value.to_string());
-        }
-
-        if key == DATE_HEADER_KEY {
-            self.date = Some(value.to_string());
-        }
-    }
-
-    fn san(&mut self, san: SanPlus) {
-        assert_eq!(self.last_san, None);
-
-        self.last_san = Some(san.to_string());
-    }
-
-    fn comment(&mut self, comment: RawComment<'_>) {
-        let Some(san) = self.last_san.clone() else {
-            panic!("Saw PGN comment without preceding SAN");
-        };
-
-        let comment = String::from_utf8_lossy(comment.as_bytes()).to_string();
-        let is_book_move = comment == BOOK_MOVE_COMMENT_VALUE;
-
-        self.moves.push(PgnMove {
-            notation: san,
-            in_book: is_book_move,
-        });
-
-        self.last_san = None;
-    }
-
-    fn begin_variation(&mut self) -> Skip {
-        Skip(true)
-    }
-
-    fn end_game(&mut self) -> Self::Result {
-        assert_ne!(self.white_player, None);
-        assert_ne!(self.black_player, None);
-        assert_ne!(self.date, None);
-        assert_ne!(self.site, None);
-
-        Pgn {
-            white_player: CcrlLivePlayer::new(&self.white_player.clone().unwrap()),
-            black_player: CcrlLivePlayer::new(&self.black_player.clone().unwrap()),
-            date: self.date.clone().unwrap(),
-            site: self.site.clone().unwrap(),
-            moves: self.moves.clone(),
-        }
-    }
-}
-
-pub fn get_pgn_info(pgn: &str) -> Result<Pgn> {
-    let mut reader = BufferedReader::new_cursor(pgn);
-
-    let pgn_info = reader.read_game(&mut PgnInfoBuilder::new())?;
-
-    let Some(pgn_info) = pgn_info else {
-        bail!("Empty PGN")
-    };
-
-    Ok(pgn_info)
+pub fn get_pgn_info(pgn: &str) -> Result<Game> {
+    Ok(Game(parse_pgn(pgn)?))
 }
 
 #[cfg(test)]
@@ -199,10 +114,10 @@ mod tests {
 
         let pgn_info = get_pgn_info(sample_pgn).unwrap();
 
-        assert!(pgn_info.white_player.matches("RookieMonster 1.9.9"));
-        assert!(pgn_info.black_player.matches("Betsabe_II 2023"));
-        assert_eq!(pgn_info.date, "2025.01.06");
-        assert_eq!(pgn_info.site, "114th Amateur D11");
+        assert!(pgn_info.white_player().matches("RookieMonster 1.9.9"));
+        assert!(pgn_info.black_player().matches("Betsabe_II 2023"));
+        assert_eq!(pgn_info.date(), "2025.01.06");
+        assert_eq!(pgn_info.site(), "114th Amateur D11");
         assert!(pgn_info.out_of_book())
     }
 

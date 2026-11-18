@@ -7,9 +7,9 @@ use std::time::Duration;
 
 mod config;
 mod db;
+mod game;
 mod notify;
 mod tcec;
-mod tcec_pgn;
 
 const POLL_DELAY: Duration = Duration::from_secs(30);
 
@@ -63,9 +63,9 @@ pub fn run() -> Result<()> {
         if first_run {
             log.info(&format!(
                 "In progress: `{}` vs `{}` ({} plies)",
-                game.white_player,
-                game.black_player,
-                game.moves.len()
+                game.white_player(),
+                game.black_player(),
+                game.plies()
             ));
 
             first_run = false;
@@ -82,19 +82,19 @@ pub fn run() -> Result<()> {
         let mut alphabeta_black_mentions = HashSet::new();
 
         for (engine, notifies) in &notify_config.tcec_engines {
-            if game.white_player.matches_filter(engine) {
+            if game.white_player().matches_filter(engine) {
                 tcec_white_mentions.extend(notifies.iter().cloned());
             }
-            if game.black_player.matches_filter(engine) {
+            if game.black_player().matches_filter(engine) {
                 tcec_black_mentions.extend(notifies.iter().cloned());
             }
         }
 
         for (engine, notifies) in &notify_config.alphabeta_engines {
-            if game.white_player.matches_filter(engine) {
+            if game.white_player().matches_filter(engine) {
                 alphabeta_white_mentions.extend(notifies.iter().cloned());
             }
-            if game.black_player.matches_filter(engine) {
+            if game.black_player().matches_filter(engine) {
                 alphabeta_black_mentions.extend(notifies.iter().cloned());
             }
         }
@@ -110,9 +110,9 @@ pub fn run() -> Result<()> {
         let tcec_notify_result = notify::notify_tcec(
             &config,
             NotifyContent {
-                tournament: game.event.clone(),
-                white_player: game.white_player.clone(),
-                black_player: game.black_player.clone(),
+                tournament: game.event(),
+                white_player: game.white_player(),
+                black_player: game.black_player(),
                 mentions: tcec_mentions,
             },
         );
@@ -124,9 +124,9 @@ pub fn run() -> Result<()> {
         let alphabeta_notify_result = notify::notify_alphabeta(
             &config,
             NotifyContent {
-                tournament: game.event.clone(),
-                white_player: game.white_player.clone(),
-                black_player: game.black_player.clone(),
+                tournament: game.event(),
+                white_player: game.white_player(),
+                black_player: game.black_player(),
                 mentions: alphabeta_mentions,
             },
         );
@@ -141,9 +141,9 @@ pub fn run() -> Result<()> {
 
         log.info(&format!(
             "`{}`{} vs `{}`{}",
-            game.white_player,
+            game.white_player(),
             notification_marker(white_notification_count),
-            game.black_player,
+            game.black_player(),
             notification_marker(black_notification_count),
         ));
 

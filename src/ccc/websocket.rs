@@ -1,4 +1,4 @@
-use super::ccc_pgn::{self, Game};
+use super::game::{self, Game};
 use anyhow::Result;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
@@ -18,7 +18,7 @@ fn collect_games(payload: &Value, games: &mut Vec<Game>) -> Result<()> {
             continue;
         }
         if let Some(pgn) = event.pointer("/gameDetails/pgn").and_then(Value::as_str) {
-            games.push(ccc_pgn::parse(pgn)?);
+            games.push(game::parse(pgn)?);
         }
     }
     Ok(())
