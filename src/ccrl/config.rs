@@ -1,3 +1,4 @@
+use crate::engine_filter::EngineFilter;
 use anyhow::Result;
 use regex::Regex;
 use reqwest::Url;
@@ -51,23 +52,22 @@ pub struct UserNotifyConfig {
 
 #[derive(Debug, PartialEq)]
 pub struct NotifyConfig {
-    pub engines: HashMap<String, Vec<UserNotifyConfig>>,
+    pub engines: HashMap<EngineFilter, Vec<UserNotifyConfig>>,
 }
 
 impl NotifyConfig {
     pub fn engines_summary(&self) -> String {
-        let mut engines: Vec<_> = self.engines.iter().collect();
-        engines.sort_by_key(|(name, _)| name.clone());
-
-        engines
-            .into_iter()
+        let mut lines: Vec<_> = self
+            .engines
+            .iter()
             .map(|(engine, users)| {
                 let mut authors: Vec<_> = users.iter().map(|u| u.user_id.clone()).collect();
                 authors.sort();
                 format!("{}: {}", engine, authors.join(", "))
             })
-            .collect::<Vec<_>>()
-            .join("\n")
+            .collect();
+        lines.sort_unstable();
+        lines.join("\n")
     }
 
     pub fn diff_summary(&self, new: &NotifyConfig) -> String {
@@ -106,7 +106,7 @@ impl PartialEq for TournamentRules {
 
 #[derive(Deserialize)]
 struct UserConfig {
-    pub engines: Vec<String>,
+    pub engines: HashSet<EngineFilter>,
     #[serde(default)]
     pub rules: Vec<NotifyRule>,
 }
@@ -142,25 +142,27 @@ pub fn get_notify_config(config: &Config) -> Result<NotifyConfig> {
 
     let config_file = serde_json5::from_str::<ConfigFile>(&config_file_contents)?;
 
-    let mut engines_to_users: HashMap<String, Vec<UserNotifyConfig>> = HashMap::new();
+    let mut engines_to_users: HashMap<EngineFilter, Vec<UserNotifyConfig>> = HashMap::new();
 
-    for (user, user_config) in &config_file.users {
+    for (user, user_config) in config_file.users {
         let tournament_rules = TournamentRules {
-            rules: user_config.rules.clone(),
+            rules: user_config.rules,
         };
 
         let user_notify_config = UserNotifyConfig {
-            user_id: user.clone(),
+            user_id: user,
             rules: tournament_rules,
         };
 
-        // Add engines with user config
-        for engine in &user_config.engines {
+        for engine in user_config.engines {
             engines_to_users
-                .entry(engine.clone())
+                .entry(engine)
                 .or_default()
                 .push(user_notify_config.clone());
         }
+    }
+    for users in engines_to_users.values_mut() {
+        users.sort_unstable_by(|left, right| left.user_id.cmp(&right.user_id));
     }
 
     Ok(NotifyConfig {

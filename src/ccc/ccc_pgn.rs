@@ -1,3 +1,4 @@
+use crate::engine_filter::EngineFilter;
 use anyhow::{bail, Result};
 use regex::Regex;
 use std::hash::{Hash, Hasher};
@@ -12,9 +13,10 @@ pub struct Game {
 }
 
 impl Game {
-    pub fn has_player(&self, engine: &str) -> bool {
-        let engine = normalize(engine);
-        normalize(&self.white) == engine || normalize(&self.black) == engine
+    pub fn has_player(&self, engine: &EngineFilter) -> bool {
+        [&self.white, &self.black]
+            .into_iter()
+            .any(|player| engine.matches(player, |name| normalize(player) == normalize(name)))
     }
 
     pub fn hash(&self) -> u64 {

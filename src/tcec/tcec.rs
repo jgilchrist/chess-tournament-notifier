@@ -1,5 +1,6 @@
 use super::tcec_pgn;
 use super::tcec_pgn::Pgn;
+use crate::engine_filter::EngineFilter;
 use crate::log::Logger;
 use anyhow::{bail, Result};
 use regex::Regex;
@@ -34,6 +35,10 @@ impl EngineName {
 
     pub fn matches(&self, name: &str) -> bool {
         Self::normalize(&self.0).contains(&Self::normalize(name))
+    }
+
+    pub fn matches_filter(&self, engine: &EngineFilter) -> bool {
+        engine.matches(&self.0, |name| self.matches(name))
     }
 }
 

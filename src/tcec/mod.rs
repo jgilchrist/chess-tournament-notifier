@@ -1,9 +1,7 @@
-use self::config::NotifyConfig;
 use self::db::TcecDb;
 use self::notify::NotifyContent;
 use crate::log::Logger;
 use anyhow::Result;
-use std::cmp::PartialEq;
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -14,12 +12,6 @@ mod tcec;
 mod tcec_pgn;
 
 const POLL_DELAY: Duration = Duration::from_secs(30);
-
-impl PartialEq for NotifyConfig {
-    fn eq(&self, other: &Self) -> bool {
-        self.tcec_engines == other.tcec_engines
-    }
-}
 
 pub fn run() -> Result<()> {
     let config = config::get_config().expect("Unable to load config");
@@ -90,19 +82,19 @@ pub fn run() -> Result<()> {
         let mut alphabeta_black_mentions = HashSet::new();
 
         for (engine, notifies) in &notify_config.tcec_engines {
-            if game.white_player.matches(engine) {
+            if game.white_player.matches_filter(engine) {
                 tcec_white_mentions.extend(notifies.iter().cloned());
             }
-            if game.black_player.matches(engine) {
+            if game.black_player.matches_filter(engine) {
                 tcec_black_mentions.extend(notifies.iter().cloned());
             }
         }
 
         for (engine, notifies) in &notify_config.alphabeta_engines {
-            if game.white_player.matches(engine) {
+            if game.white_player.matches_filter(engine) {
                 alphabeta_white_mentions.extend(notifies.iter().cloned());
             }
-            if game.black_player.matches(engine) {
+            if game.black_player.matches_filter(engine) {
                 alphabeta_black_mentions.extend(notifies.iter().cloned());
             }
         }

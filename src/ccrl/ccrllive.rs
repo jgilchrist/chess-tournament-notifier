@@ -1,5 +1,6 @@
 use super::ccrl_pgn;
 use super::ccrl_pgn::Pgn;
+use crate::engine_filter::EngineFilter;
 use crate::log::Logger;
 use anyhow::Result;
 use regex::Regex;
@@ -109,6 +110,15 @@ impl CcrlLivePlayer {
     pub fn matches(&self, name: &str) -> bool {
         self.name == EngineName::new(&name)
     }
+
+    pub fn matches_filter(&self, engine: &EngineFilter) -> bool {
+        let player = self.name.0.trim();
+        let player = player
+            .rsplit_once(char::is_whitespace)
+            .filter(|(_, suffix)| suffix.eq_ignore_ascii_case("64-bit"))
+            .map_or(player, |(name, _)| name);
+        engine.matches(player, |name| self.matches(name))
+    }
 }
 
 impl std::fmt::Display for CcrlLivePlayer {
@@ -212,5 +222,13 @@ mod tests {
     #[test]
     fn test_matches_ignores_date_version() {
         assert!(CcrlLivePlayer::new("Colossus 2025b").matches("Colossus"));
+    }
+
+    #[test]
+    fn version_filter_excludes_architecture_suffix() {
+        let filter =
+            serde_json5::from_str(r#"{name: "RookieMonster", version: "^1[.]9[.]9$"}"#).unwrap();
+        assert!(CcrlLivePlayer::new("RookieMonster 1.9.9 64-bit").matches_filter(&filter));
+        assert!(!CcrlLivePlayer::new("RookieMonster 1.9.8 64-bit").matches_filter(&filter));
     }
 }

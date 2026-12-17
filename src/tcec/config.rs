@@ -1,3 +1,6 @@
+use crate::engine_filter::{
+    group_subscriptions, subscriptions_summary, EngineFilter, EngineSubscriptions,
+};
 use anyhow::Result;
 use reqwest::Url;
 use serde::Deserialize;
@@ -10,50 +13,44 @@ pub struct Config {
     pub log_webhook: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct NotifyConfig {
-    pub tcec_engines: HashMap<String, HashSet<String>>,
-    pub alphabeta_engines: HashMap<String, HashSet<String>>,
+    pub tcec_engines: EngineSubscriptions,
+    pub alphabeta_engines: EngineSubscriptions,
 }
 
 impl NotifyConfig {
     pub fn engines_summary(&self) -> String {
-        fn format_group(engines: &HashMap<String, HashSet<String>>) -> String {
-            let mut engines: Vec<_> = engines.iter().collect();
-            engines.sort_by_key(|(name, _)| name.clone());
-
-            engines
-                .into_iter()
-                .map(|(engine, authors)| {
-                    let mut authors: Vec<_> = authors.iter().cloned().collect();
-                    authors.sort();
-                    format!("{}: {}", engine, authors.join(", "))
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-
         format!(
             "TCEC:\n{}\nAlphaBeta:\n{}",
-            format_group(&self.tcec_engines),
-            format_group(&self.alphabeta_engines)
+            subscriptions_summary(&self.tcec_engines),
+            subscriptions_summary(&self.alphabeta_engines)
         )
     }
 
     pub fn diff_summary(&self, new: &NotifyConfig) -> String {
-        let old_lines: HashSet<String> = self.engines_summary().lines().map(String::from).collect();
-        let new_lines: HashSet<String> = new.engines_summary().lines().map(String::from).collect();
+        let mut lines = Vec::new();
+        for (group, old, updated) in [
+            ("TCEC", &self.tcec_engines, &new.tcec_engines),
+            ("AlphaBeta", &self.alphabeta_engines, &new.alphabeta_engines),
+        ] {
+            let old = subscriptions_summary(old);
+            let updated = subscriptions_summary(updated);
+            let old_lines: HashSet<_> = old.lines().collect();
+            let new_lines: HashSet<_> = updated.lines().collect();
 
-        let mut removed: Vec<_> = old_lines.difference(&new_lines).cloned().collect();
-        let mut added: Vec<_> = new_lines.difference(&old_lines).cloned().collect();
-        removed.sort();
-        added.sort();
-
-        let lines: Vec<String> = removed
-            .into_iter()
-            .map(|line| format!("-{}", line))
-            .chain(added.into_iter().map(|line| format!("+{}", line)))
-            .collect();
+            lines.extend(
+                old_lines
+                    .difference(&new_lines)
+                    .map(|line| format!("-{group}: {line}")),
+            );
+            lines.extend(
+                new_lines
+                    .difference(&old_lines)
+                    .map(|line| format!("+{group}: {line}")),
+            );
+        }
+        lines.sort_unstable();
 
         if lines.is_empty() {
             "No changes".to_string()
@@ -65,8 +62,8 @@ impl NotifyConfig {
 
 #[derive(Deserialize)]
 struct ConfigFile {
-    pub tcec_users: HashMap<String, HashSet<String>>,
-    pub alphabeta_users: HashMap<String, HashSet<String>>,
+    pub tcec_users: HashMap<String, Vec<EngineFilter>>,
+    pub alphabeta_users: HashMap<String, Vec<EngineFilter>>,
 }
 
 pub fn get_config() -> Result<Config> {
@@ -97,30 +94,31 @@ pub fn get_notify_config(config: &Config) -> Result<NotifyConfig> {
 
     let config_file = serde_json5::from_str::<ConfigFile>(&config_file_contents)?;
 
-    let mut tcec_engines_to_users: HashMap<String, HashSet<String>> = HashMap::new();
-
-    for (user, engines) in &config_file.tcec_users {
-        for engine in engines {
-            tcec_engines_to_users
-                .entry(engine.clone())
-                .or_default()
-                .insert(user.clone());
-        }
-    }
-
-    let mut alphabeta_engines_to_users: HashMap<String, HashSet<String>> = HashMap::new();
-
-    for (user, engines) in &config_file.alphabeta_users {
-        for engine in engines {
-            alphabeta_engines_to_users
-                .entry(engine.clone())
-                .or_default()
-                .insert(user.clone());
-        }
-    }
-
     Ok(NotifyConfig {
-        tcec_engines: tcec_engines_to_users,
-        alphabeta_engines: alphabeta_engines_to_users,
+        tcec_engines: group_subscriptions(config_file.tcec_users),
+        alphabeta_engines: group_subscriptions(config_file.alphabeta_users),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alphabeta_version_changes_are_detected() {
+        let engine = |version_regex| {
+            serde_json5::from_str(&format!(r#"{{name: "Lynx", version: "{version_regex}"}}"#))
+                .unwrap()
+        };
+        let config = |filter| NotifyConfig {
+            tcec_engines: EngineSubscriptions::new(),
+            alphabeta_engines: group_subscriptions([("123".to_owned(), vec![filter])]),
+        };
+        let old = config(engine("^1$"));
+        let updated = config(engine("^2$"));
+        assert_ne!(old, updated);
+        let diff = old.diff_summary(&updated);
+        assert!(diff.contains(r#"-AlphaBeta: Lynx (version: "^1$"): 123"#));
+        assert!(diff.contains(r#"+AlphaBeta: Lynx (version: "^2$"): 123"#));
+    }
 }

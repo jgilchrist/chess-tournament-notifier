@@ -1,3 +1,6 @@
+use crate::engine_filter::{
+    group_subscriptions, subscriptions_summary, EngineFilter, EngineSubscriptions,
+};
 use anyhow::Result;
 use reqwest::Url;
 use serde::Deserialize;
@@ -11,22 +14,12 @@ pub struct Config {
 
 #[derive(Debug, PartialEq)]
 pub struct NotifyConfig {
-    pub engines: HashMap<String, HashSet<String>>,
+    pub engines: EngineSubscriptions,
 }
 
 impl NotifyConfig {
     pub fn engines_summary(&self) -> String {
-        let mut engines: Vec<_> = self.engines.iter().collect();
-        engines.sort_by(|(left, _), (right, _)| left.cmp(right));
-        engines
-            .into_iter()
-            .map(|(engine, users)| {
-                let mut users: Vec<_> = users.iter().cloned().collect();
-                users.sort();
-                format!("{}: {}", engine, users.join(", "))
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+        subscriptions_summary(&self.engines)
     }
 
     pub fn diff_summary(&self, new: &NotifyConfig) -> String {
@@ -53,7 +46,7 @@ struct ConfigFile {
 
 #[derive(Deserialize)]
 struct UserConfig {
-    engines: HashSet<String>,
+    engines: Vec<EngineFilter>,
 }
 
 pub fn get_config() -> Result<Config> {
@@ -67,11 +60,11 @@ pub fn get_config() -> Result<Config> {
 pub fn get_notify_config(config: &Config) -> Result<NotifyConfig> {
     let response = reqwest::blocking::get(config.config_url.clone())?.error_for_status()?;
     let file = serde_json5::from_str::<ConfigFile>(&response.text()?)?;
-    let mut engines = HashMap::<String, HashSet<String>>::new();
-    for (user, user_config) in file.users {
-        for engine in user_config.engines {
-            engines.entry(engine).or_default().insert(user.clone());
-        }
-    }
-    Ok(NotifyConfig { engines })
+    Ok(NotifyConfig {
+        engines: group_subscriptions(
+            file.users
+                .into_iter()
+                .map(|(user, config)| (user, config.engines)),
+        ),
+    })
 }

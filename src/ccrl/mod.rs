@@ -85,10 +85,10 @@ pub fn run() -> Result<()> {
                     .map(|user_config| user_config.user_id.clone())
                     .collect();
 
-                if game.white_player.matches(engine) {
+                if game.white_player.matches_filter(engine) {
                     white_mentions.extend(matching_users.iter().cloned());
                 }
-                if game.black_player.matches(engine) {
+                if game.black_player.matches_filter(engine) {
                     black_mentions.extend(matching_users);
                 }
             }
